@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>3B3 - OGN Spectrograms</title>
+    <title>OGN Ground Station Spectrograms</title>
     <style>
         body {
             background-color: #121212;
@@ -12,14 +12,7 @@
             text-align: center;
             margin: 20px;
         }
-        .controls {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: center;
-            gap: 10px;
-            margin-bottom: 20px;
-        }
-        button, a.btn {
+        button {
             background-color: #2c2c2c;
             color: #e0e0e0;
             border: 1px solid #444;
@@ -27,10 +20,9 @@
             border-radius: 6px;
             cursor: pointer;
             font-size: 14px;
-            text-decoration: none;
-            display: inline-block;
+            margin-bottom: 20px;
         }
-        button:hover, a.btn:hover {
+        button:hover {
             background-color: #3a3a3a;
         }
         .container {
@@ -53,26 +45,61 @@
             height: auto;
             border: 1px solid #333;
             display: block;
+            
             margin-top: 10px;
+        }
+        .plot {
+            display: grid;
+            grid-template-columns: auto auto;
+            justify-content: center;
+            margin-top: 10px;
+        }
+        .plot img {
+            grid-column: 2;
+            grid-row: 1;
+            margin: 0;
+            border: 0;
+            outline: 1px solid #555;
+            max-width: calc(100vw - 170px);
+        }
+        .plot svg {
+            display: block;
+            overflow: visible;
+        }
+        .plot .yaxis { grid-column: 1; grid-row: 1; }
+        .plot .xaxis { grid-column: 2; grid-row: 2; }
+        .axis line { stroke: #888; stroke-width: 1; }
+        .axis text { fill: #bbb; font-size: 11px; }
+        .axis .title { fill: #e0e0e0; font-size: 12px; }
+        .caption {
+            font-size: 12px;
+            color: #999;
+            margin-top: 6px;
         }
     </style>
 </head>
 <body>
-    <h2>OGN Ground Station Spectrograms &mdash; 3B3</h2>
-    <div class="controls">
-        <button id="toggleGsmBtn" onclick="toggleGsm()">Show GSM Calibration</button>
-        <a class="btn" href="/status8080" target="_blank">RF Status (8080)</a>
-        <a class="btn" href="/status8081" target="_blank">Decoder Status (8081)</a>
-    </div>
+    <h2>OGN Ground Station Spectrograms</h2>
+    <button id="toggleGsmBtn" onclick="toggleGsm()">Show GSM Calibration</button>
 
     <div class="container">
         <div class="panel">
             <h3>OGN RF (Port 8080)</h3>
-            <img id="spec8080" alt="OGN 8080 Spectrogram">
+            <div class="plot">
+                <svg class="yaxis axis" id="yaxis-spec8080"></svg>
+                <img id="spec8080" alt="OGN 8080 Spectrogram">
+                <svg class="xaxis axis" id="xaxis-spec8080"></svg>
+            </div>
+            <div class="caption" id="caption-spec8080"></div>
         </div>
         <div class="panel">
             <h3>Decoder (Port 8081)</h3>
-            <img id="spec8081" alt="Decoder 8081 Spectrogram">
+            <div class="plot">
+                <svg class="yaxis axis" id="yaxis-spec8081"></svg>
+                <img id="spec8081" alt="Decoder 8081 Spectrogram">
+                <svg class="xaxis axis" id="xaxis-spec8081"></svg>
+            </div>
+            <div class="caption" id="caption-spec8081"></div>
         </div>
         <div id="gsmPanel" class="panel hidden">
             <h3>GSM Calibration (Port 8080)</h3>
@@ -84,25 +111,126 @@
         let gsmVisible = false;
         let gsmTimer = null;
 
-        function refreshImage(imgId, delayMs, isGsm = false) {
+        // Used when the server does not pass the spectrogram file name header.
+        const DEFAULT_INFO = { freq: 915.0, rate: 2.0, epoch: null, assumed: true };
+        // Flip these if a known signal shows the axes are mirrored.
+        const FREQ_REVERSED = false;
+        const TIME_NEWEST_AT_TOP = false;
+
+        const axisInfo = {};
+        const blobUrls = {};
+
+        // File name looks like 3B3_914.991MHz_2.0Msps_1797269181sec.png
+        function parseInfo(header) {
+            const m = /([0-9.]+)MHz_([0-9.]+)Msps_[ ]*([0-9]+)sec/.exec(header || '');
+            return m ? { freq: +m[1], rate: +m[2], epoch: +m[3], assumed: false } : null;
+        }
+
+        function pickStep(steps, spanUnits, pixels, minPixels) {
+            for (const s of steps) {
+                if (s / spanUnits * pixels >= minPixels) return s;
+            }
+            return steps[steps.length - 1];
+        }
+
+        function tickLine(x1, y1, x2, y2) {
+            return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '"/>';
+        }
+
+        function drawAxes(imgId) {
+            const img = document.getElementById(imgId);
+            const xAxis = document.getElementById('xaxis-' + imgId);
+            const yAxis = document.getElementById('yaxis-' + imgId);
+            if (!xAxis || !yAxis) return;
+
+            const w = img.clientWidth, h = img.clientHeight;
+            if (!w || !h || !img.naturalWidth) return;
+
+            const info = axisInfo[imgId] || DEFAULT_INFO;
+            const f0 = info.freq - info.rate / 2;
+            const f1 = info.freq + info.rate / 2;
+            // Each image row advances half an FFT length, and the FFT length equals the image width.
+            const timeSpan = img.naturalHeight * (img.naturalWidth / 2) / (info.rate * 1e6);
+
+            let xs = '';
+            const fStep = pickStep([0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1], info.rate, w, 70);
+            for (let k = Math.ceil(f0 / fStep - 1e-9); k * fStep <= f1 + 1e-9; k++) {
+                const f = k * fStep;
+                let x = (f - f0) / info.rate * w;
+                if (FREQ_REVERSED) x = w - x;
+                xs += tickLine(x, 0, x, 6) +
+                      '<text x="' + x + '" y="20" text-anchor="middle">' + f.toFixed(fStep >= 1 ? 0 : 2) + '</text>';
+            }
+            xs += '<text class="title" x="' + (w / 2) + '" y="38" text-anchor="middle">Frequency (MHz)</text>';
+            xAxis.setAttribute('width', w);
+            xAxis.setAttribute('height', 44);
+            xAxis.innerHTML = xs;
+
+            let ys = '';
+            const tStep = pickStep([0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5], timeSpan, h, 40);
+            for (let k = 0; k * tStep <= timeSpan + 1e-9; k++) {
+                const t = k * tStep;
+                let y = t / timeSpan * h;
+                if (TIME_NEWEST_AT_TOP) y = h - y;
+                ys += tickLine(52, y, 58, y) +
+                      '<text x="48" y="' + (y + 4) + '" text-anchor="end">' + t.toFixed(tStep < 0.01 ? 3 : 2) + '</text>';
+            }
+            ys += '<text class="title" transform="translate(10 ' + (h / 2) + ') rotate(-90)" text-anchor="middle">Time (s)</text>';
+            yAxis.setAttribute('width', 58);
+            yAxis.setAttribute('height', h);
+            yAxis.innerHTML = ys;
+
+            const caption = document.getElementById('caption-' + imgId);
+            if (caption) {
+                let text = info.freq.toFixed(3) + ' MHz centre, ' + info.rate.toFixed(1) + ' MHz span, ' +
+                           timeSpan.toFixed(3) + ' s';
+                if (info.epoch) {
+                    text = new Date(info.epoch * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' UTC \u00b7 ' + text;
+                } else if (info.assumed) {
+                    text = 'Assumed: ' + text;
+                }
+                caption.textContent = text;
+            }
+        }
+
+        const resizeObserver = new ResizeObserver(entries => {
+            for (const entry of entries) drawAxes(entry.target.id);
+        });
+        for (const id of ['spec8080', 'spec8081']) {
+            resizeObserver.observe(document.getElementById(id));
+        }
+
+        function showImage(imgId, blob, info) {
+            const img = document.getElementById(imgId);
+            const oldUrl = blobUrls[imgId];
+            const url = URL.createObjectURL(blob);
+            blobUrls[imgId] = url;
+            axisInfo[imgId] = info || axisInfo[imgId] || DEFAULT_INFO;
+            img.onload = () => {
+                if (oldUrl) URL.revokeObjectURL(oldUrl);
+                drawAxes(imgId);
+            };
+            img.src = url;
+        }
+
+        async function refreshImage(imgId, delayMs, isGsm = false) {
             if (isGsm && !gsmVisible) return;
 
-            const loader = new Image();
-
-            loader.onload = () => {
+            let nextDelay = delayMs;
+            try {
+                const resp = await fetch('/' + imgId + '.png?t=' + Date.now(), { cache: 'no-store' });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const info = parseInfo(resp.headers.get('X-Spectrogram-Info'));
+                const blob = await resp.blob();
                 if (isGsm && !gsmVisible) return;
-                document.getElementById(imgId).src = loader.src;
-                const timer = setTimeout(() => refreshImage(imgId, delayMs, isGsm), delayMs);
-                if (isGsm) gsmTimer = timer;
-            };
+                showImage(imgId, blob, info);
+            } catch (err) {
+                nextDelay = 5000;
+            }
 
-            loader.onerror = () => {
-                if (isGsm && !gsmVisible) return;
-                const timer = setTimeout(() => refreshImage(imgId, delayMs, isGsm), 5000);
-                if (isGsm) gsmTimer = timer;
-            };
-
-            loader.src = '/' + imgId + '.png?t=' + Date.now();
+            if (isGsm && !gsmVisible) return;
+            const timer = setTimeout(() => refreshImage(imgId, delayMs, isGsm), nextDelay);
+            if (isGsm) gsmTimer = timer;
         }
 
         function toggleGsm() {
