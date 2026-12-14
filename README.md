@@ -15,7 +15,7 @@ The GSM calibration spectrogram can be shown but has no axes yet.
 | `index.html` | The page. Served by nginx from `/var/www/ogn/`. |
 | `ogn` | nginx site config (`/etc/nginx/sites-available/ogn`). |
 | `setup-ogn-web.sh` | Installs both of the above on a Pi. It embeds copies of the page and the nginx config. |
-| `Test data/` | Two saved spectrograms for testing the axes without a Pi. |
+| `Test data/` | Saved spectrograms for testing the axes without a Pi (`3B3_*.png`, raw images from the station), and page screenshots from the T-Beam check (`screenshot_*.png`). |
 
 ## Install
 
@@ -85,7 +85,12 @@ When a box appears:
 - Keep the NTP error small. The hop channel depends on the UTC second, so a clock that is
   seconds off makes the prediction meaningless.
 
-Slot timing (slot 0 from 0.4 s, slot 1 from 0.8 s, 0.4 s each) is assumed, not verified.
+Slot timing (slot 0 from 0.4 s, slot 1 from 0.8 s, 0.4 s each, both using the channel of the
+same UTC second) matches Moshe Braner's SoftRF documentation, and one capture agrees with it
+(see Findings).
+
+A SoftRF device in "Latest" mode transmits the FLARM protocol, so it appears in the F boxes. It
+appears in the O boxes only if its `altprotocol` setting is OGNTP.
 
 ## Maintenance notes
 
@@ -96,18 +101,34 @@ Slot timing (slot 0 from 0.4 s, slot 1 from 0.8 s, 0.4 s each) is assumed, not v
 
 ## Open items
 
-- [ ] Check a capture with an expected FLARM channel in the window against the burst, to
-      confirm the axis orientation and slot timing.
-- [ ] Use that burst's offset to estimate the SDR frequency error.
+- [ ] Confirm the orientation and slot timing with more FLARM bursts. One capture agrees, but
+      a single match could be chance.
+- [ ] Estimate the SDR frequency error by averaging the offsets of several bursts from their
+      channel centres. The one measurement so far is about 5 ppm, from an eyeballed screenshot.
+- [ ] Add a hover readout (frequency and time under the cursor) and a centre tick in each box,
+      to make those offsets easier to read.
 - [ ] Axes for the GSM calibration panel.
 
 ## Findings so far
 
-Two saved captures (epochs 1797269148 and 1797269181, in `Test data/`) show bursts near the
-400 kHz channel grid, within about 0.04 MHz of 915.0, 915.4 and 914.6 MHz. The hash predicted
-FLARM and OGN channels outside the window for both, so those bursts are probably other ISM-band
-users. That is not yet a real FLARM check. The channel grid is symmetric about 915.0 MHz, so it
-can't show whether the frequency axis is mirrored.
+**Saved captures.** Two captures (epochs 1797269148 and 1797269181, in `Test data/`) show bursts
+near the 400 kHz channel grid, within about 0.04 MHz of 915.0, 915.4 and 914.6 MHz. The hash
+predicted FLARM and OGN channels outside the window for both, so those bursts are probably other
+ISM-band users. The channel grid is symmetric about 915.0 MHz, so it can't show whether the
+frequency axis is mirrored.
+
+**FLARM check with a T-Beam.** A T-Beam running Moshe Braner's SoftRF fork in "Latest" mode,
+with no alternate protocol, was placed near the receiver. In the capture at 19:53:06 UTC the F0
+box was predicted at 915.4 MHz. A compact, saturated burst about 6 ms long appeared inside the
+box, at about 0.22 s (the slot-0 window is 0.05-0.45 s), centred within roughly 5 kHz of the
+box centre. A random burst would land on this channel only about 1 time in 65, so this supports
+the hop hash, the Pi's clock and both axis orientations. After the T-Beam was powered off,
+captures with F boxes in view (20:16:49, 20:19:49 and 20:23:02 UTC) showed only wide bursts
+(0.7 MHz or more) that cross the boxes. Those look like other users of the band, not FLARM.
+Signals in the O boxes were not centred. A T-Beam in "Latest" mode doesn't send there, so
+they are probably other interference. The screenshots in `Test data/` show the match
+(`screenshot_tbeam-on_...19-53-06utc.png`) and two captures after power-off with F boxes in view
+(`screenshot_tbeam-off_...`).
 
 ## License
 
