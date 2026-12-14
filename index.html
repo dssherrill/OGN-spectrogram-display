@@ -68,6 +68,9 @@
         }
         .plot .yaxis { grid-column: 1; grid-row: 1; }
         .plot .xaxis { grid-column: 2; grid-row: 2; }
+        .plot .overlay { grid-column: 2; grid-row: 1; pointer-events: none; justify-self: start; align-self: start; }
+        .overlay text { font-size: 11px; font-weight: bold; paint-order: stroke; stroke: #000; stroke-width: 3px; }
+        .opts { font-size: 13px; margin-left: 12px; }
         .axis line { stroke: #888; stroke-width: 1; }
         .axis text { fill: #bbb; font-size: 11px; }
         .axis .title { fill: #e0e0e0; font-size: 12px; }
@@ -75,12 +78,14 @@
             font-size: 12px;
             color: #999;
             margin-top: 6px;
+            white-space: pre-line;
         }
     </style>
 </head>
 <body>
     <h2>OGN Ground Station Spectrograms</h2>
     <button id="toggleGsmBtn" onclick="toggleGsm()">Show GSM Calibration</button>
+    <label class="opts"><input type="checkbox" id="hopToggle" checked onchange="redrawAll()"> Show expected FLARM/OGN hop channels</label>
 
     <div class="container">
         <div class="panel">
@@ -88,6 +93,7 @@
             <div class="plot">
                 <svg class="yaxis axis" id="yaxis-spec8080"></svg>
                 <img id="spec8080" alt="OGN 8080 Spectrogram">
+                <svg class="overlay" id="overlay-spec8080"></svg>
                 <svg class="xaxis axis" id="xaxis-spec8080"></svg>
             </div>
             <div class="caption" id="caption-spec8080"></div>
@@ -97,6 +103,7 @@
             <div class="plot">
                 <svg class="yaxis axis" id="yaxis-spec8081"></svg>
                 <img id="spec8081" alt="Decoder 8081 Spectrogram">
+                <svg class="overlay" id="overlay-spec8081"></svg>
                 <svg class="xaxis axis" id="xaxis-spec8081"></svg>
             </div>
             <div class="caption" id="caption-spec8081"></div>
@@ -116,6 +123,82 @@
         // Flip these if a known signal shows the axes are mirrored.
         const FREQ_REVERSED = false;
         const TIME_NEWEST_AT_TOP = false;
+
+        // FLARM/OGN hop plan 2 (USA/Canada), from ogn-rf freqplan.h.
+        const HOP_PLAN = { base: 902.2, step: 0.4, channels: 65 };
+        // Overwritten from the RF status page (/status8080) when it is reachable.
+        const rfStatus = { startOffset: 0.35, ntpErrMs: null, freqCorrPpm: null };
+        const SLOT_START = [0.4, 0.8];      // assumed FLARM slot starts, seconds after the UTC second
+        const SLOT_LEN = 0.4;
+        const HOP_HALF_BAND = 0.1;          // MHz drawn either side of an expected channel
+
+        function hopHash(t) {
+            t = t >>> 0;
+            t = (((t << 15) >>> 0) + (~t >>> 0)) >>> 0;
+            t = (t ^ (t >>> 12)) >>> 0;
+            t = (t + ((t << 2) >>> 0)) >>> 0;
+            t = (t ^ (t >>> 4)) >>> 0;
+            t = Math.imul(t, 2057) >>> 0;
+            return (t ^ (t >>> 16)) >>> 0;
+        }
+
+        function hopChannel(second, slot, ogn) {
+            const n = HOP_PLAN.channels;
+            let ch = hopHash(((second << 1) >>> 0) + slot) % n;
+            if (!ogn) return ch;
+            if (slot) {
+                let c1 = hopHash((second << 1) >>> 0) % n + 1;
+                if (c1 >= n) c1 -= 2;
+                let c2 = c1 + 1;
+                if (c2 >= n) c2 -= 2;
+                return c2 === ch ? c1 : c2;
+            }
+            ch += 1;
+            if (ch >= n) ch -= 2;
+            return ch;
+        }
+
+        function expectedHops(second) {
+            const hops = [];
+            for (const ogn of [0, 1]) {
+                for (const slot of [0, 1]) {
+                    hops.push({
+                        name: (ogn ? 'OGN' : 'FLARM') + ' slot ' + slot,
+                        tag: (ogn ? 'O' : 'F') + slot,
+                        color: ogn ? '#4dd0e1' : '#ffb300',
+                        slot: slot,
+                        freq: HOP_PLAN.base + HOP_PLAN.step * hopChannel(second, slot, ogn)
+                    });
+                }
+            }
+            return hops;
+        }
+
+        function drawHops(imgId, info, f0, f1, w, h, timeSpan, xOf, yOf) {
+            const overlay = document.getElementById('overlay-' + imgId);
+            if (!overlay) return '';
+            overlay.setAttribute('width', w);
+            overlay.setAttribute('height', h);
+            overlay.innerHTML = '';
+            if (!info.epoch || !document.getElementById('hopToggle').checked) return '';
+
+            let shapes = '';
+            const parts = [];
+            for (const hop of expectedHops(info.epoch)) {
+                const inView = hop.freq + HOP_HALF_BAND > f0 && hop.freq - HOP_HALF_BAND < f1;
+                parts.push(hop.name + ' ' + hop.freq.toFixed(1) + (inView ? ' (in view)' : ''));
+                if (!inView) continue;
+                const xa = xOf(hop.freq - HOP_HALF_BAND), xb = xOf(hop.freq + HOP_HALF_BAND);
+                const ya = yOf(SLOT_START[hop.slot] - rfStatus.startOffset);
+                const yb = yOf(SLOT_START[hop.slot] - rfStatus.startOffset + SLOT_LEN);
+                const x = Math.min(xa, xb), y = Math.min(ya, yb);
+                shapes += '<rect x="' + x + '" y="' + y + '" width="' + Math.abs(xb - xa) + '" height="' + Math.abs(yb - ya) +
+                          '" fill="' + hop.color + '" fill-opacity="0.08" stroke="' + hop.color + '" stroke-dasharray="4 3"/>' +
+                          '<text x="' + (x + 3) + '" y="' + (y + 13) + '" fill="' + hop.color + '">' + hop.tag + '</text>';
+            }
+            overlay.innerHTML = shapes;
+            return 'Expected hop MHz: ' + parts.join(', ');
+        }
 
         const axisInfo = {};
         const blobUrls = {};
@@ -151,13 +234,20 @@
             const f1 = info.freq + info.rate / 2;
             // Each image row advances half an FFT length, and the FFT length equals the image width.
             const timeSpan = img.naturalHeight * (img.naturalWidth / 2) / (info.rate * 1e6);
+            const xOf = f => {
+                const x = (f - f0) / info.rate * w;
+                return FREQ_REVERSED ? w - x : x;
+            };
+            const yOf = t => {
+                const y = t / timeSpan * h;
+                return TIME_NEWEST_AT_TOP ? h - y : y;
+            };
 
             let xs = '';
             const fStep = pickStep([0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1], info.rate, w, 70);
             for (let k = Math.ceil(f0 / fStep - 1e-9); k * fStep <= f1 + 1e-9; k++) {
                 const f = k * fStep;
-                let x = (f - f0) / info.rate * w;
-                if (FREQ_REVERSED) x = w - x;
+                const x = xOf(f);
                 xs += tickLine(x, 0, x, 6) +
                       '<text x="' + x + '" y="20" text-anchor="middle">' + f.toFixed(fStep >= 1 ? 0 : 2) + '</text>';
             }
@@ -170,8 +260,7 @@
             const tStep = pickStep([0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5], timeSpan, h, 40);
             for (let k = 0; k * tStep <= timeSpan + 1e-9; k++) {
                 const t = k * tStep;
-                let y = t / timeSpan * h;
-                if (TIME_NEWEST_AT_TOP) y = h - y;
+                const y = yOf(t);
                 ys += tickLine(52, y, 58, y) +
                       '<text x="48" y="' + (y + 4) + '" text-anchor="end">' + t.toFixed(tStep < 0.01 ? 3 : 2) + '</text>';
             }
@@ -180,6 +269,8 @@
             yAxis.setAttribute('height', h);
             yAxis.innerHTML = ys;
 
+            const hopText = drawHops(imgId, info, f0, f1, w, h, timeSpan, xOf, yOf);
+
             const caption = document.getElementById('caption-' + imgId);
             if (caption) {
                 let text = info.freq.toFixed(3) + ' MHz centre, ' + info.rate.toFixed(1) + ' MHz span, ' +
@@ -187,10 +278,43 @@
                 if (info.epoch) {
                     text = new Date(info.epoch * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' UTC \u00b7 ' + text;
                 } else if (info.assumed) {
-                    text = 'Assumed: ' + text;
+                    text = 'Assumed: ' + text +
+                           '\nNo X-Spectrogram-Info header from the server, so the capture time is unknown and no hop boxes can be drawn.';
+                }
+                if (hopText) text += '\n' + hopText;
+                if (rfStatus.ntpErrMs !== null) {
+                    text += '\nNTP error ' + rfStatus.ntpErrMs + ' ms' +
+                            (rfStatus.ntpErrMs > 20 ? ' (too large to trust the hop timing)' : '') +
+                            ', frequency correction ' + rfStatus.freqCorrPpm + ' ppm';
                 }
                 caption.textContent = text;
             }
+        }
+
+        function redrawAll() {
+            for (const id of ['spec8080', 'spec8081']) drawAxes(id);
+        }
+
+        async function refreshStatus() {
+            try {
+                const resp = await fetch('/status8080', { cache: 'no-store' });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const html = await resp.text();
+                const num = label => {
+                    const m = new RegExp(label.replace(/[.]/g, '[.]') + '</td><td[^>]*><b>([^<]*)</b>').exec(html);
+                    return m ? parseFloat(m[1]) : NaN;
+                };
+                const start = num('RF.OGN.StartTime');
+                if (isFinite(start)) rfStatus.startOffset = start;
+                const ntp = num('NTP est. error');
+                if (isFinite(ntp)) rfStatus.ntpErrMs = ntp;
+                const corr = num('Frequency correction');
+                if (isFinite(corr)) rfStatus.freqCorrPpm = corr;
+                redrawAll();
+            } catch (err) {
+                // Keep the defaults when the status page cannot be read.
+            }
+            setTimeout(refreshStatus, 30000);
         }
 
         const resizeObserver = new ResizeObserver(entries => {
@@ -251,6 +375,7 @@
 
         setTimeout(() => refreshImage('spec8080', 10000), 500);
         setTimeout(() => refreshImage('spec8081', 10000), 2500);
+        refreshStatus();
     </script>
 </body>
 </html>

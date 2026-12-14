@@ -39,6 +39,7 @@ server {
         proxy_hide_header Content-Type;
         proxy_hide_header Content-Disposition;
         add_header Content-Type image/png;
+        add_header X-Spectrogram-Info $upstream_http_content_disposition;
         add_header Cache-Control "no-store, no-cache, must-revalidate";
     }
 
@@ -63,6 +64,7 @@ server {
         proxy_hide_header Content-Type;
         proxy_hide_header Content-Disposition;
         add_header Content-Type image/png;
+        add_header X-Spectrogram-Info $upstream_http_content_disposition;
         add_header Cache-Control "no-store, no-cache, must-revalidate";
     }
 }
