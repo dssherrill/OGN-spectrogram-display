@@ -1,0 +1,68 @@
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+
+    root /var/www/ogn;
+    index index.html;
+
+    server_name _;
+
+    location / {
+        try_files $uri $uri/ =404;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
+    location = /status8080 {
+        set $args "";
+        proxy_pass http://localhost:8080/;
+        proxy_http_version 1.1;
+        proxy_set_header Host localhost:8080;
+        proxy_set_header Connection "";
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
+    location = /status8081 {
+        set $args "";
+        proxy_pass http://localhost:8081/;
+        proxy_http_version 1.1;
+        proxy_set_header Host localhost:8081;
+        proxy_set_header Connection "";
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
+    location = /spec8080.png {
+        set $args "";
+        proxy_pass http://localhost:8080/spectrogram.png;
+        proxy_http_version 1.1;
+        proxy_set_header Host localhost:8080;
+        proxy_set_header Connection "";
+        proxy_hide_header Content-Type;
+        proxy_hide_header Content-Disposition;
+        add_header Content-Type image/png;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
+    location = /gsm8080.png {
+        set $args "";
+        proxy_pass http://localhost:8080/gsm-spectrogram.png;
+        proxy_http_version 1.1;
+        proxy_set_header Host localhost:8080;
+        proxy_set_header Connection "";
+        proxy_hide_header Content-Type;
+        proxy_hide_header Content-Disposition;
+        add_header Content-Type image/png;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+
+    location = /spec8081.png {
+        set $args "";
+        proxy_pass http://localhost:8081/spectrogram.png;
+        proxy_http_version 1.1;
+        proxy_set_header Host localhost:8081;
+        proxy_set_header Connection "";
+        proxy_hide_header Content-Type;
+        proxy_hide_header Content-Disposition;
+        add_header Content-Type image/png;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+}

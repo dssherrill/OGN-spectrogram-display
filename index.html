@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3B3 - OGN Spectrograms</title>
+    <style>
+        body {
+            background-color: #121212;
+            color: #e0e0e0;
+            font-family: system-ui, -apple-system, sans-serif;
+            text-align: center;
+            margin: 20px;
+        }
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        button, a.btn {
+            background-color: #2c2c2c;
+            color: #e0e0e0;
+            border: 1px solid #444;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            text-decoration: none;
+            display: inline-block;
+        }
+        button:hover, a.btn:hover {
+            background-color: #3a3a3a;
+        }
+        .container {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 20px;
+        }
+        .panel {
+            background: #1e1e1e;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        .hidden {
+            display: none;
+        }
+        img {
+            max-width: 100%;
+            height: auto;
+            border: 1px solid #333;
+            display: block;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <h2>OGN Ground Station Spectrograms &mdash; 3B3</h2>
+    <div class="controls">
+        <button id="toggleGsmBtn" onclick="toggleGsm()">Show GSM Calibration</button>
+        <a class="btn" href="/status8080" target="_blank">RF Status (8080)</a>
+        <a class="btn" href="/status8081" target="_blank">Decoder Status (8081)</a>
+    </div>
+
+    <div class="container">
+        <div class="panel">
+            <h3>OGN RF (Port 8080)</h3>
+            <img id="spec8080" alt="OGN 8080 Spectrogram">
+        </div>
+        <div class="panel">
+            <h3>Decoder (Port 8081)</h3>
+            <img id="spec8081" alt="Decoder 8081 Spectrogram">
+        </div>
+        <div id="gsmPanel" class="panel hidden">
+            <h3>GSM Calibration (Port 8080)</h3>
+            <img id="gsm8080" alt="GSM Calibration Spectrogram">
+        </div>
+    </div>
+
+    <script>
+        let gsmVisible = false;
+        let gsmTimer = null;
+
+        function refreshImage(imgId, delayMs, isGsm = false) {
+            if (isGsm && !gsmVisible) return;
+
+            const loader = new Image();
+
+            loader.onload = () => {
+                if (isGsm && !gsmVisible) return;
+                document.getElementById(imgId).src = loader.src;
+                const timer = setTimeout(() => refreshImage(imgId, delayMs, isGsm), delayMs);
+                if (isGsm) gsmTimer = timer;
+            };
+
+            loader.onerror = () => {
+                if (isGsm && !gsmVisible) return;
+                const timer = setTimeout(() => refreshImage(imgId, delayMs, isGsm), 5000);
+                if (isGsm) gsmTimer = timer;
+            };
+
+            loader.src = '/' + imgId + '.png?t=' + Date.now();
+        }
+
+        function toggleGsm() {
+            const panel = document.getElementById('gsmPanel');
+            const btn = document.getElementById('toggleGsmBtn');
+            gsmVisible = !gsmVisible;
+
+            if (gsmVisible) {
+                panel.classList.remove('hidden');
+                btn.textContent = 'Hide GSM Calibration';
+                refreshImage('gsm8080', 15000, true);
+            } else {
+                panel.classList.add('hidden');
+                btn.textContent = 'Show GSM Calibration';
+                clearTimeout(gsmTimer);
+            }
+        }
+
+        setTimeout(() => refreshImage('spec8080', 10000), 500);
+        setTimeout(() => refreshImage('spec8081', 10000), 2500);
+    </script>
+</body>
+</html>
