@@ -108,6 +108,7 @@ appears in the O boxes only if its `altprotocol` setting is OGNTP.
 - [ ] Add a hover readout (frequency and time under the cursor) and a centre tick in each box,
       to make those offsets easier to read.
 - [ ] Axes for the GSM calibration panel.
+- [ ] Possible test-signal source for calibrating the axes. See `TEST-SIGNAL-PLAN.md`.
 
 ## Findings so far
 
